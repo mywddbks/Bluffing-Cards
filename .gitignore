@@ -72,6 +72,9 @@ Testing/
 node_modules/
 npm-debug.log*
 
+# Editor state
+.vscode/
+
 # Binary Word documents (source documentation lives in Markdown/LaTeX)
 *.docx
 *.doc
