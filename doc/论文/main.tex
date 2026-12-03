@@ -1,0 +1,296 @@
+% !TEX program = xelatex
+% 南开大学本科毕业论文（设计）排版示例
+% 编译：xelatex -no-pdf main.tex && xdvipdfmx -o main.pdf main.xdv
+\documentclass[UTF8,a4paper,12pt,oneside,openany,fontset=windows]{ctexbook}
+
+% ---------- 字体 ----------
+\setmainfont{Times New Roman}
+\setmonofont{Consolas}
+\setCJKmainfont[AutoFakeBold=2.5]{SimSun}
+\setCJKsansfont[AutoFakeBold=2.5]{SimHei}
+
+% ---------- 页面 ----------
+\usepackage{geometry}
+\geometry{a4paper,top=2.54cm,bottom=2.54cm,left=3.17cm,right=3.17cm,
+  headheight=15pt,headsep=7pt,footskip=14pt}
+
+% ---------- 通用宏包 ----------
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{makecell}
+\usepackage{amsmath,amssymb}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage{fancyhdr}
+\usepackage{titletoc}
+\usepackage[hidelinks]{hyperref}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc,shapes.geometric}
+
+\graphicspath{{../images/}}
+
+% ---------- 颜色 ----------
+\definecolor{deepgreen}{HTML}{0E3B2E}
+\definecolor{midgreen}{HTML}{2E6B52}
+\definecolor{gold}{HTML}{B08A45}
+\definecolor{lightgreen}{HTML}{E8F0EB}
+\definecolor{codegray}{HTML}{6B6B6B}
+\definecolor{codered}{HTML}{A33A2A}
+
+% ---------- 行距与缩进 ----------
+\linespread{1.5}
+\setlength{\parindent}{2em}
+\setlength{\parskip}{0pt}
+
+% ---------- 标题格式 ----------
+\ctexset{
+  chapter = {
+    format = {\centering\heiti\fontsize{15pt}{22pt}\selectfont},
+    name = {第,章},
+    number = \arabic{chapter},
+    aftername = \quad,
+    beforeskip = 6pt,
+    afterskip = 20pt,
+  },
+  section = {
+    format = {\heiti\fontsize{14pt}{21pt}\selectfont},
+    beforeskip = 12pt,
+    afterskip = 6pt,
+  },
+  subsection = {
+    format = {\heiti\fontsize{12pt}{18pt}\selectfont},
+    beforeskip = 10pt,
+    afterskip = 4pt,
+  },
+  subsubsection = {
+    format = {\heiti\fontsize{12pt}{18pt}\selectfont},
+    beforeskip = 8pt,
+    afterskip = 2pt,
+  },
+}
+\setcounter{secnumdepth}{3}
+\setcounter{tocdepth}{1}
+
+% ---------- 页眉页脚 ----------
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[C]{\songti\fontsize{10.5pt}{12pt}\selectfont\leftmark}
+\fancyfoot[C]{\songti\fontsize{10.5pt}{12pt}\selectfont\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0pt}
+\fancypagestyle{plain}{%
+  \fancyhf{}%
+  \fancyhead[C]{\songti\fontsize{10.5pt}{12pt}\selectfont\leftmark}%
+  \fancyfoot[C]{\songti\fontsize{10.5pt}{12pt}\selectfont\thepage}%
+  \renewcommand{\headrulewidth}{0.4pt}%
+  \renewcommand{\footrulewidth}{0pt}%
+}
+\renewcommand{\chaptermark}[1]{\markboth{第\thechapter 章\quad #1}{}}
+
+% ---------- 图表标题 ----------
+\DeclareCaptionFont{wuhao}{\songti\fontsize{10.5pt}{12.6pt}\selectfont}
+\captionsetup{font=wuhao,labelfont=normalfont,labelsep=quad,skip=4pt}
+\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\intextsep}{8pt plus 2pt minus 2pt}
+\setlength{\abovecaptionskip}{4pt}
+\setlength{\belowcaptionskip}{2pt}
+\captionsetup[table]{position=top}
+\renewcommand{\thefigure}{\thechapter.\arabic{figure}}
+\renewcommand{\thetable}{\thechapter.\arabic{table}}
+\renewcommand{\theequation}{\thechapter.\arabic{equation}}
+\newcommand{\upcite}[1]{\textsuperscript{\cite{#1}}}
+
+% ---------- 代码 ----------
+\renewcommand{\lstlistingname}{代码}
+\lstset{
+  basicstyle=\ttfamily\fontsize{9pt}{12pt}\selectfont,
+  keywordstyle=\color{midgreen}\bfseries,
+  commentstyle=\color{codegray}\itshape,
+  stringstyle=\color{codered},
+  numbers=left,
+  numberstyle=\tiny\color{codegray},
+  numbersep=8pt,
+  frame=lines,
+  framesep=4pt,
+  rulecolor=\color{black!30},
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  aboveskip=8pt,
+  belowskip=8pt,
+  captionpos=t,
+  xleftmargin=1.5em,
+  framexleftmargin=1.2em,
+}
+
+% ---------- 目录格式 ----------
+\titlecontents{chapter}[0pt]
+  {\addvspace{3pt}\songti\fontsize{15pt}{19pt}\selectfont}
+  {\thecontentslabel\quad}{}
+  {\titlerule*[0.5pc]{.}\contentspage}
+\titlecontents{section}[1.8em]
+  {\songti\fontsize{14pt}{18pt}\selectfont}
+  {\thecontentslabel\quad}{}
+  {\titlerule*[0.5pc]{.}\contentspage}
+\contentsmargin{1.2em}
+
+% ---------- 杂项 ----------
+\newcommand{\fronttitle}[2]{%
+  \clearpage
+  \phantomsection
+  \markboth{#2}{}%
+  \addcontentsline{toc}{chapter}{#2}%
+  \begin{center}
+    {\heiti\fontsize{#1}{2\baselineskip}\selectfont #2}
+  \end{center}
+  \vspace{0.4em}
+}
+
+\begin{document}
+
+% =====================================================================
+% 封面
+% =====================================================================
+\begin{titlepage}
+  \thispagestyle{empty}
+  \centering
+  \vspace*{1.1cm}
+
+  {\heiti\fontsize{26pt}{36pt}\selectfont 南开大学}
+
+  \vspace{0.5cm}
+  {\heiti\fontsize{16pt}{24pt}\selectfont 本科生毕业论文（设计）}
+
+  \vspace{2.6cm}
+  {\heiti\fontsize{22pt}{34pt}\selectfont 唬牌：面向不完全信息博弈的\par}
+  \vspace{0.15cm}
+  {\heiti\fontsize{22pt}{34pt}\selectfont 轻量级网页卡牌游戏设计与实现\par}
+
+  \vspace{0.7cm}
+  {\songti\fontsize{14pt}{20pt}\selectfont ——规则引擎、零构建前端与演示机器人\par}
+
+  \vfill
+  {\songti\fontsize{12pt}{22pt}\selectfont
+  \renewcommand{\arraystretch}{1.35}
+  \begin{tabular}{r@{\quad}l}
+    \makebox[4.2cm][r]{学\quad\quad 院：} & 计算机学院 \\
+    \makebox[4.2cm][r]{专\quad\quad 业：} & 计算机科学与技术 \\
+    \makebox[4.2cm][r]{项目组成员：} & 陈昱景\quad 李子昂\quad 曾沛然\quad 张云航 \\
+    \makebox[4.2cm][r]{学\quad\quad 号：} & \underline{\hspace{5.2cm}} \\
+    \makebox[4.2cm][r]{指导教师：} & \underline{\hspace{5.2cm}} \\
+    \makebox[4.2cm][r]{完成时间：} & 二〇二六年六月 \\
+  \end{tabular}\par}
+  \vspace{1.2cm}
+\end{titlepage}
+
+% =====================================================================
+% 声明
+% =====================================================================
+\clearpage
+\thispagestyle{empty}
+\begin{center}
+  {\heiti\fontsize{16pt}{24pt}\selectfont 关于南开大学本科生毕业论文（设计）的声明}
+\end{center}
+\vspace{0.8cm}
+
+{\songti\fontsize{12pt}{22pt}\selectfont
+\setlength{\parindent}{2em}
+本人郑重声明：所呈交的毕业论文（设计）《唬牌：面向不完全信息博弈的轻量级网页卡牌游戏设计与实现》是本人在导师指导下，独立进行研究工作所取得的成果。除文中已经注明引用的内容外，本论文不含任何其他个人或集体已经发表或撰写过的作品成果。对本文的研究做出重要贡献的个人和集体，均已在文中以明确方式标明。本人完全意识到本声明的法律结果由本人承担。\par}
+
+\vspace{2.2cm}
+{\songti\fontsize{12pt}{22pt}\selectfont
+\noindent 作者签名：\underline{\hspace{3.6cm}}\hfill 日期：\underline{\hspace{1.1cm}}年\underline{\hspace{0.7cm}}月\underline{\hspace{0.7cm}}日\par}
+\vspace{1.6cm}
+{\songti\fontsize{12pt}{22pt}\selectfont
+\noindent 指导教师签名：\underline{\hspace{3.6cm}}\hfill 日期：\underline{\hspace{1.1cm}}年\underline{\hspace{0.7cm}}月\underline{\hspace{0.7cm}}日\par}
+
+% =====================================================================
+% 中文摘要
+% =====================================================================
+\clearpage
+\pagenumbering{Roman}
+\setcounter{page}{1}
+\markboth{摘\quad 要}{}
+\phantomsection
+\addcontentsline{toc}{chapter}{摘\quad 要}
+\begin{center}
+  {\heiti\fontsize{14pt}{28pt}\selectfont 摘\quad 要}
+\end{center}
+\vspace{0.2cm}
+
+{\songti\fontsize{12pt}{22pt}\selectfont
+\setlength{\parindent}{2em}
+唬牌是一类以“扣牌宣称、揭牌质疑”为核心的不完全信息卡牌游戏。玩家无法验证对方手牌，只能依据动作与历史推断，并通过揭牌把私人信息转化为公开信息，因而同时包含概率推断、风险决策与心理博弈。针对同类网页实现规则简化、依赖构建工具链、前后端状态不一致等问题，本文设计并实现了一个支持 2～3 人、使用 54 张牌（含大小王）的轻量级网页唬牌游戏。\par
+
+本文形式化了游戏状态、动作与判定规则，给出“宣称张数等于实际扣牌数”“只揭牌最后一组”“两次过牌与最终确认”“待确认与锁名”等语义，并梳理 2 人局与 3 人局的结束条件。系统采用“服务端权威规则引擎＋房间与 WebSocket 服务器＋演示机器人”的架构：浏览器端以零构建的 HTML/CSS/JavaScript 与 ES Modules 实现，通过统一客户端抽象在本地引擎与联机协议间切换；C++17 服务端不依赖第三方库，以纯函数引擎为唯一裁判，按玩家视角投影脱敏视图，并用 seq、actionId 与 baseSeq 保证幂等与时序。前端以 CSS 自绘卡牌与响应式布局适配桌面和移动端。\par
+
+测试结果表明，前端 33 个单元与集成用例全部通过，后端引擎测试通过，3 人联机冒烟完成；发牌、出牌校验、揭牌真伪、两次过牌、锁名结算与视图脱敏等关键路径均得到覆盖。本文为小型不完全信息博弈游戏提供了一套规则完整、部署轻量、协议清晰且可测试的工程方案。\par}
+
+\vspace{0.6em}
+\noindent{\heiti\fontsize{12pt}{20pt}\selectfont 关键词：}{\songti\fontsize{12pt}{20pt}\selectfont 唬牌；不完全信息博弈；WebSocket；零构建前端；演示机器人}
+
+% =====================================================================
+% 英文摘要
+% =====================================================================
+\clearpage
+\markboth{Abstract}{}
+\phantomsection
+\addcontentsline{toc}{chapter}{Abstract}
+\begin{center}
+  {\bfseries\fontsize{14pt}{28pt}\selectfont Abstract}
+\end{center}
+\vspace{0.2cm}
+
+{\fontsize{12pt}{20pt}\selectfont
+\setlength{\parindent}{2em}
+Bluffing Cards is an incomplete-information card game built on concealed claims and challenges. A player cannot verify an opponent's hand, so every move trades honest play against bluffing, and a challenge turns private information into public evidence. Existing versions often simplify the rules, require a build toolchain, or let client and server state diverge. This thesis designs and implements a lightweight web game for two to three players with a 54-card deck including two jokers.\par
+
+We formalize the state, actions, and judgment rules: the number of claimed cards must equal the number actually played; only the last group of a round may be challenged; two passes and a final-confirmation stage close a round; a player who has emptied their hand stays ``pending'' until the round is settled, then locked into a rank. The system uses an authoritative rule engine, a room and WebSocket server, and a demonstration bot. The browser client uses plain HTML, CSS, and ES Modules without a build step, and switches between a local engine and the online protocol through one client abstraction. The C++17 server has no third-party dependencies, projects a redacted view per player, and uses seq, actionId, and baseSeq for idempotence and ordering. Cards are drawn in CSS and the layout adapts to desktop and mobile screens.\par
+
+All 33 front-end tests pass, the C++ engine test passes, and a three-client online smoke test completes, covering dealing, play validation, challenge judgment, two-pass closure, rank locking, and redaction. The result is a rule-complete, lightweight, testable engineering solution.\par}
+
+\vspace{0.4em}
+\noindent{\bfseries\fontsize{12pt}{18pt}\selectfont Keywords: }{\fontsize{12pt}{18pt}\selectfont Bluffing Cards; incomplete-information game; WebSocket; demonstration bot}
+
+% =====================================================================
+% 目录
+% =====================================================================
+\clearpage
+\markboth{目\quad 录}{}
+\begin{center}
+  {\heiti\fontsize{16pt}{26pt}\selectfont 目\quad 录}
+\end{center}
+\vspace{0.6em}
+{\linespread{1.0}\selectfont
+\makeatletter
+\@starttoc{toc}
+\makeatother
+\par}
+
+% =====================================================================
+% 正文
+% =====================================================================
+\clearpage
+\pagenumbering{arabic}
+\setcounter{page}{1}
+
+\input{chapters/ch1}
+\input{chapters/ch2}
+\input{chapters/ch3}
+\input{chapters/ch4}
+\input{chapters/ch5}
+\input{chapters/ch6}
+\input{chapters/ch7}
+\input{chapters/ch8}
+
+\input{refs}
+\input{thanks}
+
+\end{document}

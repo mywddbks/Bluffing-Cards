@@ -1,0 +1,353 @@
+\documentclass[aspectratio=169,10pt]{beamer}
+\usepackage[UTF8,fontset=windows]{ctex}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+\usepackage{xcolor}
+
+\definecolor{deepgreen}{RGB}{14,59,46}
+\definecolor{midgreen}{RGB}{31,92,72}
+\definecolor{gold}{RGB}{200,169,106}
+\definecolor{soft}{RGB}{238,243,239}
+
+\usetheme{default}
+\usecolortheme{default}
+\setbeamercolor{structure}{fg=deepgreen}
+\setbeamercolor{title}{fg=deepgreen}
+\setbeamercolor{frametitle}{fg=white,bg=deepgreen}
+\setbeamercolor{normal text}{fg=black!88}
+\setbeamercolor{block title}{bg=deepgreen!12,fg=deepgreen}
+\setbeamercolor{block body}{bg=soft}
+\setbeamercolor{itemize item}{fg=gold!80!black}
+\setbeamercolor{itemize subitem}{fg=gold!80!black}
+\setbeamertemplate{itemize item}{\small\raise0.2pt\hbox{$\blacktriangleright$}}
+\setbeamertemplate{itemize subitem}{\scriptsize\raise0.2pt\hbox{$\bullet$}}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}{%
+  \leavevmode\hbox{%
+    \begin{beamercolorbox}[wd=\paperwidth,ht=2.6ex,dp=1.2ex,leftskip=1.2em,rightskip=1.2em]{}%
+      \usebeamerfont{footline}\color{black!55}唬牌：面向不完全信息博弈的轻量级网页卡牌游戏\hfill\insertframenumber\,/\,\inserttotalframenumber
+    \end{beamercolorbox}}}
+\setbeamerfont{frametitle}{size=\large,series=\bfseries}
+\setbeamerfont{title}{size=\LARGE,series=\bfseries}
+\setbeamerfont{subtitle}{size=\large}
+\setlength{\parskip}{0.35em}
+
+\title{唬牌：面向不完全信息博弈的\\轻量级网页卡牌游戏}
+\subtitle{规则引擎、零构建前端与演示机器人}
+\author{陈昱景\quad 李子昂\quad 曾沛然\quad 张云航}
+\institute{南开大学计算机学院}
+\date{2026 年 6 月}
+
+\begin{document}
+
+\begin{frame}[plain]
+  \titlepage
+  \vspace{-0.6em}
+  \begin{center}
+    \small\color{black!55} 一个可运行、可测试、协议清晰的 2--3 人唬牌实现
+  \end{center}
+\end{frame}
+
+\begin{frame}{问题：一副牌里的信息博弈}
+  \begin{columns}[T,onlytextwidth]
+    \begin{column}{0.56\textwidth}
+      \begin{itemize}
+        \item 唬牌（Bluffing Cards）：扣牌、宣称点数，下家选择相信或揭牌
+        \item 每手牌同时是“事实陈述”和“策略信号”
+        \item 玩家只能看到自己的手牌，必须从动作历史推断对手
+        \item 规则小，但状态边界多：宣称锁面、万能王、只查最后一组、两次过牌、待确认与锁名
+      \end{itemize}
+      \vspace{0.4em}
+      \begin{block}{工程问题}
+        如何让“看起来能出牌、服务端却拒绝”的割裂不再出现？
+      \end{block}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \centering
+      \includegraphics[width=\linewidth]{../../images/01-home.png}
+      \vspace{-0.4em}
+      {\scriptsize 图：零构建前端首页}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{规则：五条必须精确的约束}
+  \begin{columns}[T]
+    \begin{column}{0.52\textwidth}
+      \begin{enumerate}
+        \item 54 张牌（含大小王），2 人各 27 张、3 人各 18 张，不留底牌
+        \item 宣称张数 \textbf{必须等于}实际扣牌张数；本轮牌面首次出牌即锁定
+        \item 大小王万能，揭牌时永远算真；只查本轮\textbf{最后一组}，不能查自己
+        \item 属实则质疑者收牌，欺骗则出牌者收牌；收牌者的下一位领出
+        \item 两次过牌 + 最终确认；出完牌先“待确认”，本轮结算才锁名
+      \end{enumerate}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \begin{block}{结束条件}
+        \begin{itemize}
+          \item 2 人局：第 1 名锁定即结束
+          \item 3 人局：第 1 名后继续，第 2 名锁定结束
+          \item 最后一张不匹配时，2 人局可保留（special pass）
+        \end{itemize}
+      \end{block}
+      \begin{block}{判定}
+        \[
+          \text{truthful} \iff \forall c\in G:\; c.\text{rank}=r \lor c\ \text{is joker}
+        \]
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{状态机：普通、最终确认与结算}
+  \centering
+  \begin{tikzpicture}[node distance=1.1cm and 1.5cm,
+      st/.style={draw=deepgreen,fill=soft,rounded corners=3pt,minimum width=2.4cm,minimum height=0.9cm,font=\small},
+      ar/.style={-{Stealth[length=2.2mm]},thick,draw=midgreen}]
+    \node[st] (lobby) {等待/准备};
+    \node[st,right=of lobby] (normal) {普通出牌};
+    \node[st,right=of normal] (final) {最终确认};
+    \node[st,below=of final] (settle) {本轮结算};
+    \node[st,left=of settle] (lock) {锁名/待确认};
+    \node[st,left=of lock] (over) {对局结束};
+    \draw[ar] (lobby) -- node[above,font=\scriptsize]{start} (normal);
+    \draw[ar] (normal) -- node[above,font=\scriptsize]{全部过牌} (final);
+    \draw[ar] (final) -- node[right,font=\scriptsize]{再全部过牌} (settle);
+    \draw[ar] (settle) -- node[above,font=\scriptsize]{有人出完} (lock);
+    \draw[ar] (lock) -- node[above,font=\scriptsize]{2/3 人达标} (over);
+    \draw[ar] (settle.west) to[out=180,in=90] node[left,font=\scriptsize]{未结束} (normal.south);
+  \end{tikzpicture}
+  \vspace{0.8em}
+  \begin{itemize}
+    \item 任一玩家在最终确认阶段出牌或揭牌，过牌计数全部清零，回到普通阶段
+    \item 出完牌的 pending 玩家被揭牌且手牌仍为空：名次保留；否则复活为 active
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{总体架构：一份规则，两种客户端}
+  \centering
+  \begin{tikzpicture}[node distance=0.5cm and 0.7cm,
+      b/.style={draw=deepgreen,rounded corners=3pt,align=center,font=\scriptsize,minimum height=1.1cm,inner sep=3pt},
+      g/.style={b,fill=soft}, s/.style={b,fill=deepgreen!12}]
+    \node[g,minimum width=3.6cm] (ui) {HTML/CSS/JS 界面\\卡牌、牌桌、弹层、结算};
+    \node[g,below=of ui,minimum width=3.6cm] (client) {GameClient 抽象\\send / onState};
+    \node[g,below=of client,minimum width=1.85cm,xshift=-1.2cm] (mock) {MockClient\\本地引擎};
+    \node[g,below=of client,minimum width=1.85cm,xshift=1.2cm] (net) {NetworkClient\\REST + WS};
+    \node[s,right=1.6cm of client,minimum width=3.4cm] (server) {C++ 房间与 WS 服务器\\REST / WS 同端口};
+    \node[s,below=of server,minimum width=3.4cm] (engine) {权威规则引擎\\纯函数 + seq};
+    \node[s,below=of engine,minimum width=3.4cm] (ai) {演示机器人\\只读自己的 GameView};
+    \draw[-{Stealth},thick,draw=midgreen] (ui) -- (client);
+    \draw[-{Stealth},thick,draw=midgreen] (client) -- (mock);
+    \draw[-{Stealth},thick,draw=midgreen] (client) -- (net);
+    \draw[-{Stealth},thick,draw=midgreen] (net) -- node[above,font=\scriptsize]{JSON} (server);
+    \draw[-{Stealth},thick,draw=midgreen] (server) -- (engine);
+    \draw[-{Stealth},thick,draw=midgreen] (engine) -- (ai);
+  \end{tikzpicture}
+  \vspace{0.6em}
+  \begin{itemize}
+    \item 浏览器：零构建、无框架，静态文件可直接由任意 HTTP 服务托管
+    \item 本地与联机共用同一套 UI 和动作信封，切换只发生在客户端实现层
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{前端：零构建与 CSS 自绘}
+  \begin{columns}[T]
+    \begin{column}{0.54\textwidth}
+      \begin{itemize}
+        \item 原生 HTML + CSS + ES Modules，无打包、无依赖
+        \item 卡牌全部由 DOM + CSS 绘制：角标、花色、中心纹样、牌背
+        \item 设计令牌统一深绿、米白、金色与字号、间距
+        \item 手牌按可用宽度压缩：27 张仍保持可点、可读
+        \item 断点 1024 / 600 / 380，桌面与手机共用一套结构
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.44\textwidth}
+      \centering
+      \includegraphics[width=\linewidth]{../../images/02-table-2p.png}
+      {\scriptsize 2 人牌桌：27 张手牌压缩排列}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{交互：选择、确认、揭牌、结算}
+  \centering
+  \includegraphics[width=0.31\linewidth]{../../images/08-reveal.png}\hfill
+  \includegraphics[width=0.31\linewidth]{../../images/07-result.png}\hfill
+  \includegraphics[width=0.31\linewidth]{../../images/06-table-3p.png}
+  \vspace{0.3em}
+  \begin{itemize}
+    \item 揭牌弹层只展示本轮最后一组与被揭牌结果，不泄露牌堆其他牌
+    \item 按钮禁用配 title 与辅助说明，解释“为什么不能出/不能揭牌”
+    \item 结算页按名次展示，明确 2 人/3 人局的结束条件
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{协议：信封、幂等与时序}
+  \begin{columns}[T]
+    \begin{column}{0.55\textwidth}
+      \begin{block}{动作信封}
+        \small
+        \texttt{\{v, type, actionId, baseSeq, payload\}}
+      \end{block}
+      \begin{itemize}
+        \item \texttt{actionId}：客户端生成，服务端去重，重发不重复执行
+        \item \texttt{baseSeq}：乐观并发；与服务端 seq 不符返回 STALE\_STATE
+        \item 服务端每次成功动作 seq+1，广播 state 快照
+        \item 首条 WS 消息必为 state；关闭码 4400--4404、4410
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.43\textwidth}
+      \begin{block}{视图脱敏}
+        \small
+        \begin{tabular}{@{}ll@{}}
+          \toprule
+          字段 & 下发内容 \\
+          \midrule
+          players & 无 hand \\
+          lastPlay & 无 cards \\
+          round & 只有 pileCount \\
+          reveal & 唯一带牌的事件 \\
+          \bottomrule
+        \end{tabular}
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{后端：C++17 权威服务端}
+  \begin{columns}[T]
+    \begin{column}{0.52\textwidth}
+      \begin{itemize}
+        \item C++17，零第三方依赖；Winsock 实现 HTTP 与 WebSocket
+        \item 每连接一个 detached 线程；全局房间表 + 每房间互斥锁
+        \item REST：健康检查、建房、查房、加入
+        \item WS：ready/start/play/challenge/pass/sync
+        \item 纯函数引擎：createGame、getActions、getView、applyAction
+        \item 同源托管 static/，浏览器与 API 同端口，避免跨域
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \centering
+      \includegraphics[width=\linewidth]{../../images/14-online-lobby.png}
+      {\scriptsize 联机等待开局：房间号、座位、AI 补位}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{机器人：可解释的性格化决策}
+  \begin{columns}[T]
+    \begin{column}{0.55\textwidth}
+      \begin{itemize}
+        \item 只读自己的 GameView，不接触对手手牌与随机种子
+        \item 估计剩余供给，用泊松尾计算“对手能凑出宣称”的概率
+        \item 期望收益评估揭牌：
+        \[
+          E = p\cdot(\text{pile}+\text{count}) - (1-p)\cdot\text{cost}
+        \]
+        \item 三套性格参数控制诈唬、质疑、风险与最终过牌
+        \item 输出必须落在 getActions 允许集合内，异常回退为过牌
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.43\textwidth}
+      \begin{block}{三套性格（节选）}
+        \scriptsize
+        \begin{tabular}{@{}lccc@{}}
+          \toprule
+          参数 & 稳健 & 均衡 & 激进 \\
+          \midrule
+          诈唬倾向 & 0.08 & 0.26 & 0.55 \\
+          质疑门槛 & 1.50 & 1.00 & 0.55 \\
+          风险厌恶 & 1.50 & 1.00 & 0.62 \\
+          终局过牌 & 0.88 & 0.70 & 0.46 \\
+          \bottomrule
+        \end{tabular}
+      \end{block}
+      \begin{block}{定位}
+        教学演示与联机陪练，不追求博弈论最优。
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{测试：三层验证与真实结果}
+  \begin{columns}[T]
+    \begin{column}{0.55\textwidth}
+      \begin{itemize}
+        \item 前端：6 个测试文件、33 个用例全部通过（2026-12-03 复跑）
+        \item 后端：engine 测试可执行文件 8 组用例通过，CTest 注册 1/1
+        \item 联机：3 个 WebSocket 客户端完成建房、准备、开局、出牌、揭牌、结算
+        \item 浏览器：1440$\times$960 与 390$\times$844 手工验收
+      \end{itemize}
+      \begin{block}{覆盖重点}
+        发牌与先手、数量校验、真假揭牌、两次过牌、锁名与复活、视图脱敏、actionId 去重、baseSeq 过期。
+      \end{block}
+    \end{column}
+    \begin{column}{0.43\textwidth}
+      \centering
+      \begin{tabular}{@{}lr@{}}
+        \toprule
+        测试集 & 结果 \\
+        \midrule
+        cards & 4/4 \\
+        engine & 11/11 \\
+        bots & 2/2 \\
+        protocol & 4/4 \\
+        net-client & 7/7 \\
+        examples & 5/5 \\
+        \midrule
+        合计 & 33/33 \\
+        \bottomrule
+      \end{tabular}
+      \vspace{0.4em}
+      \includegraphics[width=0.88\linewidth]{../../images/15-online-table.png}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{边界与限制}
+  \begin{itemize}
+    \item 后端为单进程、内存态：重启丢失房间，未做持久化与排行榜
+    \item 未实现自动重连、旁观、聊天与超时托管；断线需重新加入
+    \item 未做 TLS；WS 单帧上限 1 MiB；演示 AI 不追求强度
+    \item 联机只验证一条冒烟路径，未做自动化 E2E 与压力测试
+    \item 前端只覆盖 2--3 人；4 人以上规则未定义
+  \end{itemize}
+  \vspace{0.6em}
+  \begin{block}{边界即设计的一部分}
+    规则、协议和视图的边界被写进测试与文档；未实现的能力明确排除，而不是用演示数据掩盖。
+  \end{block}
+\end{frame}
+
+\begin{frame}{总结与展望}
+  \begin{columns}[T]
+    \begin{column}{0.56\textwidth}
+      \begin{block}{已完成}
+        \begin{itemize}
+          \item 54 张、2--3 人、大小王万能的完整规则与判定
+          \item 零构建前端、CSS 自绘、响应式与本地演示机器人
+          \item C++17 权威服务端、REST/WS、脱敏视图与幂等协议
+          \item 前端 33/33、后端 engine 测试、3 人联机冒烟
+        \end{itemize}
+      \end{block}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \begin{block}{下一步}
+        \begin{itemize}
+          \item 自动重连与断线托管
+          \item 更强 AI 与难度分级
+          \item 自动化 E2E、压测与可观测性
+          \item 旁观、聊天、4 人以上规则
+        \end{itemize}
+      \end{block}
+    \end{column}
+  \end{columns}
+  \vspace{1.2em}
+  \begin{center}
+    \Large\color{deepgreen} 谢谢，敬请批评指正
+  \end{center}
+\end{frame}
+
+\end{document}

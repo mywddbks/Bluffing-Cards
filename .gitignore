@@ -71,3 +71,15 @@ Testing/
 # Node.js tooling
 node_modules/
 npm-debug.log*
+
+# Binary Word documents (source documentation lives in Markdown/LaTeX)
+*.docx
+*.doc
+
+# LaTeX intermediate/build output
+doc/论文/build/
+*.aux
+*.toc
+*.out
+*.xdv
+*.synctex.gz

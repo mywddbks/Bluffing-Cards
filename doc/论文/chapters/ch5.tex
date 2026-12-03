@@ -1,0 +1,85 @@
+\chapter{后端协议与实现}
+\label{chap:5}
+
+\section{职责与进程模型}
+
+服务端承担四类职责：房间与座位的生命周期管理、对局状态的唯一权威、按玩家视角的视图投影、演示机器人的调度。部署上采用单进程模型：HTTP 与 WebSocket 共享一个监听端口，HTTP 负责静态资源与 /api/ 路由，WebSocket 负责 /ws 长连接；房间表、连接表与对局状态保存在进程内，服务重启即丢失。这一取舍适合课程项目与小型对局：它避免了数据库与消息队列的运维成本，也让“状态只能由服务端修改”这一约束更容易验证。若需要多实例部署，可把房间表外置并为每个房间增加归属节点，协议层不需要改变。
+
+一次典型对局的生命周期如下：房主通过 POST /api/rooms 创建房间，获得房间号与 playerToken；其他玩家通过 POST /api/rooms/\{code\}/join 加入，获得各自的 token；随后所有人建立 WebSocket 连接，首条消息必须是包含 token 的 state 消息，服务端校验后把连接绑定到座位；房主发送 start 开始对局，服务端为每个座位投影视图并广播；对局中客户端发送动作，服务端校验、执行、递增 seq，再把新视图广播给所有连接；对局结束后可 rematch，房间回到等待状态。HTTP 只负责房间的创建与查询，所有对局内动作都走 WebSocket，避免轮询带来的时序竞争。
+
+\section{REST 接口}
+
+REST 接口保持最小：健康检查、创建房间、查询房间、加入房间，如表~\ref{tab:rest} 所示。创建与加入是仅有的两个会改变服务端状态的接口，二者都返回 playerToken，后续 WebSocket 鉴权只认这个 token，不信任客户端自报的玩家 id。查询接口用于加入前展示房间信息，不返回任何手牌。所有响应使用 application/json，错误响应统一为 \{"error":\{"code","message","details"\}\}，HTTP 状态码只区分 400/401/404/409/500，具体语义由 code 表达，便于前端做稳定的分支处理。
+
+\begin{table}[H]
+  \centering
+  \caption{REST 接口}
+  \label{tab:rest}
+  \fontsize{10.5pt}{13pt}\selectfont
+  \begin{tabular}{@{}llll@{}}
+    \toprule
+    方法 & 路径 & 作用 & 主要返回 \\
+    \midrule
+    GET & /api/health & 健康检查 & status、version \\
+    POST & /api/rooms & 创建房间 & roomCode、playerToken \\
+    GET & /api/rooms/\{code\} & 查询房间 & 人数、房主、phase \\
+    POST & /api/rooms/\{code\}/join & 加入房间 & playerToken、座位号 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+房间号采用 6 位大写字母与数字，去掉易混淆的 0/O、1/I；playerToken 只在创建/加入的响应中返回一次，客户端保存在内存或 sessionStorage，刷新页面后需重新加入。房间默认 3 个座位，创建时可指定 2 或 3；加入时若座位已满返回 ROOM\_FULL，若对局已开始返回 ROOM\_NOT\_WAITING。房主离开时按加入顺序移交给下一位真人玩家，若没有真人则房间销毁。
+
+\section{WebSocket 信封与幂等}
+
+WebSocket 消息统一使用信封结构，包含协议版本 v、类型 type、动作标识 actionId、基线序号 baseSeq 与负载 payload。客户端动作的 type 取 ready、start、addAI、removeAI、play、challenge、pass、rematch、leave、sync、ping；服务端下行只有 state、error、pong 三类。actionId 由客户端生成，服务端在房间内维护最近动作的去重表：同一 actionId 再次到达时直接返回当前视图，不重复执行，从而让“网络超时后重发”变得安全。baseSeq 是客户端所见视图的 seq，服务端只有在 baseSeq 等于当前 seq 时才执行动作，否则返回 STALE\_STATE 并附带最新视图，客户端据此丢弃过期操作或重新同步。
+
+服务端处理一条动作的流水线如代码~\ref{lst:pipeline} 所示。校验顺序固定为：连接与座位、房间阶段、动作类型、baseSeq、actionId 去重、规则合法性。把廉价且与规则无关的检查放在前面，可以避免无效动作进入引擎；把规则合法性放在最后，是为了让引擎的错误码成为唯一权威。执行成功后 seq 自增，引擎产生的事件与投影后的视图一起广播；执行失败只回发 error，不改变 seq。
+
+\begin{lstlisting}[language=Java,caption={服务端动作处理流水线（伪代码）},label={lst:pipeline}]
+handle(conn, envelope):
+  room = rooms.find(conn.roomCode)
+  seat = room.seatOf(conn.playerToken)
+  if room == null or seat == null: return error(UNAUTHORIZED)
+  if envelope.v != 1: return error(PROTOCOL_MISMATCH)
+  if envelope.baseSeq != room.state.seq: return error(STALE_STATE, room.view(seat))
+  if not room.dedupe.claim(envelope.actionId): return state(room.view(seat))
+  result = engine.applyAction(room.state, seat, envelope.type, envelope.payload)
+  if result.error: return error(result.error)
+  room.state = result.state
+  broadcastState(room)
+\end{lstlisting}
+
+\section{权威规则引擎}
+
+规则引擎是一组纯函数：createGame 创建并洗牌，getView 投影视图，getActions 计算当前玩家可用的动作，applyAction 执行动作并返回新状态与错误。状态对象包含 players（座位、昵称、手牌、状态、过牌计数、名次）、round（claimRank、lastPlay、pile、stage、passCounts、emptyOrder）、turn、seq 与 history。history 只保留最近 200 条事件，超出后丢弃最旧的一条并置 historyTruncated。
+
+出牌时校验三件事：牌的 id 确实在该玩家手中、张数等于宣称张数、宣称牌面在 A～K 内且本轮已锁定则必须一致。校验通过后从手牌移除这些牌，加入 pile，记录 lastPlay，清零所有 active 的过牌计数；若手牌为空则把该玩家置为 pending 并加入 emptyOrder。揭牌时只能质疑本轮最后一组，且不能质疑自己；判定使用“每张牌等于宣称牌面或是王”，全部为真则宣称属实，否则为欺骗。收牌者由判定结果决定：属实为质疑者，欺骗为被质疑者；收牌者获得整个 pile，pending 玩家若手牌仍为空则保持 pending、否则复活为 active 并移出 emptyOrder。轮末结算只锁定 hand 为空且处于 pending 的玩家，按 emptyOrder 的顺序赋名次；2 人局锁一名即结束，3 人局锁两名即结束，未结束则由收牌者的下一位 active 领出。
+
+引擎不读取系统时间、不使用全局随机数，洗牌与机器人随机源都通过参数注入，因此同一初始状态与同一动作序列必然得到同一结果。这一性质让规则可以被单元测试精确断言，也让前端参考引擎与服务端引擎的对比成为可能。
+
+\section{视图投影与脱敏}
+
+视图投影是服务端权威的另一半：同一份状态，按观察者裁剪成不同视图。players 数组只含 id、昵称、座位、剩余张数、状态、过牌计数与名次，不含 hand；round.lastPlay 只含出牌者、宣称牌面与张数，不含具体牌；round.pile 只暴露数量；history 中的 play 事件只记录宣称，不记录牌面。唯一会公开具体牌的是 reveal 事件，且只包含被揭牌的那一组；本轮牌堆中的其他牌在本轮结束前始终不可见。\par
+
+脱敏不仅是安全需求，也是前端正确性的前提：如果界面能拿到对手手牌，开发者就可能在调试中无意依赖这些信息，导致本地模式与联机模式行为不一致。把“视图里没有”作为硬约束，可以迫使界面只使用协议承诺的字段。
+
+\section{错误模型、关闭码与重连}
+
+\begin{sloppypar}
+错误分为协议错误、状态错误与规则错误。协议错误包括 BAD\_REQUEST、PROTOCOL\_MISMATCH、UNSUPPORTED；状态错误包括 UNAUTHORIZED、NOT\_HOST、ROOM\_NOT\_FOUND、ROOM\_FULL、ROOM\_NOT\_WAITING、GAME\_NOT\_STARTED、STALE\_STATE、DUPLICATE\_ACTION；规则错误包括 NOT\_YOUR\_TURN、INVALID\_PLAY、CLAIM\_COUNT\_MISMATCH、CLAIM\_RANK\_INVALID、CARD\_NOT\_IN\_HAND、CANNOT\_PLAY、CANNOT\_CHALLENGE、CANNOT\_PASS。错误对象附带 details，例如允许的牌面列表、最大张数或当前 turn，前端据此给出具体提示。
+\end{sloppypar}
+
+WebSocket 关闭码用于表达连接级语义：4400 消息格式错误，4401 鉴权失败，4402 房间不存在，4403 座位被占用，4404 房间已结束，4410 服务端内部错误。可恢复的业务错误用 error 消息返回并保持连接，只有无法继续会话时才关闭连接。连接断开时服务端关闭 socket 并释放连接对象，但座位与手牌仍保留在房间状态中；当前实现尚未提供自动重连，客户端重新进入时需要重新加入房间并取得新的连接，若原座位仍被占用则只能等待或由房主处理。这是本版本明确的限制，而不是协议承诺的能力。
+
+\section{C++ 服务端实现}
+
+服务端使用 C++17 实现，不引入 Boost、OpenSSL 等第三方依赖，构建产物是单个可执行文件 \texttt{bluff-server}。源码按职责分为五部分：\texttt{json.hpp} 提供 JSON 解析与序列化，\texttt{sha1\_base64.hpp} 计算 WebSocket 握手的 Sec-WebSocket-Accept，\texttt{engine.cpp} 移植参考引擎的规则语义，\texttt{server.cpp} 承担 socket、HTTP 路由、WebSocket 帧、房间表与 AI 调度，\texttt{main.cpp} 解析 \texttt{-{}-port}、\texttt{-{}-host}、\texttt{-{}-static} 与 \texttt{-{}-verbose}。HTTP 与 WebSocket 共用一个监听端口；accept 之后每个连接交给独立线程处理，房间表由全局互斥量保护，单个房间的状态由房间级互斥量保护，广播前先完成投影，避免持锁执行慢操作。服务端还可以把 \texttt{static/} 作为静态资源根，因此前端与 API 同源部署，不需要额外配置 CORS。
+
+引擎层与参考实现保持同名 API：\texttt{createGame}、\texttt{getActions}、\texttt{getView} 与 \texttt{applyAction}；状态结构包含 players、round、turn、seq 与 history，history 上限为 200 条。视图投影在 \texttt{getView} 内完成，\texttt{LastPlay} 的 cards 字段只存在于服务端内部，序列化时不会出现。演示 AI 由 \texttt{chooseAIAction} 实现，只读取自己的 GameView，在独立线程中延迟执行，动作仍通过 \texttt{applyAction} 校验，因此 AI 不能绕过规则。房间支持创建、加入、准备、开始、离开、房主转移，以及由房主添加或移除演示 AI；服务端为每个座位投影个性化视图后广播，客户端自报的玩家 id 不被信任。
+
+当前实现已在 Windows 10/11 + MinGW-w64 下构建通过。CTest 注册的 engine 测试可执行文件覆盖发牌与脱敏、先手限制、真假揭牌、两次过牌、待确认锁名、回合与错误、seq 与 history 等 8 组用例；此外用 Node 脚本以 3 个 WebSocket 客户端跑通了创建房间、准备、开局、出牌、揭牌与结算的联机冒烟。实现仍是单进程、内存态：没有自动重连、旁观、聊天、持久化与 TLS，WebSocket 只接受单帧文本且上限 1 MiB。这些限制不影响 2～3 人同源部署的演示，但也是后续工作的起点。本文不给出吞吐、延迟或并发数据，因为尚未做系统化的性能测试。
+
+\section{本章小结}
+
+本章给出了 REST 与 WebSocket 协议、信封与幂等/时序机制、权威规则引擎的执行语义、视图脱敏规则、错误与关闭码，以及 C++ 服务端的实现结构。协议设计的核心是“服务端唯一权威、客户端只读视图、动作可重放可去重”。下一章讨论在这一协议之上运行的演示机器人。
