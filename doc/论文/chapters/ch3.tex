@@ -1,0 +1,104 @@
+\chapter{总体架构设计}
+\label{chap:3}
+
+\section{设计目标与约束}
+
+系统面向 2～3 人的聚会与课堂演示场景，设计目标可以概括为四点：规则完整、部署轻量、双模式一致、状态可信。规则完整意味着不能为了简化实现而删去两次过牌、待确认、锁名与万能王等细节；部署轻量要求前端不依赖构建工具，静态文件放入任意 HTTP 目录即可运行；双模式一致要求本地人机与联机对局共用同一套界面、动作与视图语义；状态可信则要求联机模式下服务端是唯一裁判。由此产生三条硬约束：浏览器端不得直接修改对局状态；规则引擎必须是纯函数，不依赖全局变量、时钟或网络；所有面向客户端的视图必须经过投影与脱敏。
+
+\section{分层架构}
+
+系统分为表现层、客户端逻辑层、传输层、服务层与存储层，如图~\ref{fig:arch} 所示。依赖方向自上而下，上层通过接口调用下层，下层不反向依赖上层的具体实现。
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+    font=\fontsize{10pt}{12pt}\selectfont,
+    box/.style={draw=black!55, rounded corners=2pt, align=center,
+      inner sep=3pt, minimum height=0.85cm},
+    cli/.style={box, fill=lightgreen, text width=13.0cm},
+    tra/.style={box, fill=gold!14, text width=6.1cm},
+    srv/.style={box, fill=deepgreen!10, text width=13.0cm},
+    dat/.style={box, fill=black!6, text width=13.0cm},
+    dbl/.style={{Latex[length=2mm]}-{Latex[length=2mm]}, draw=black!65, line width=0.5pt}
+  ]
+    \node[cli] (ui) {\textbf{表现层}：index.html、CSS 设计系统、屏幕与组件（首页 / 房间 / 牌桌 / 结算）};
+    \node[cli, below=3mm of ui] (logic) {\textbf{客户端逻辑}：session、router、store、GameClient 抽象、动作信封};
+    \node[tra, below=4mm of logic, anchor=north east, xshift=-0.2cm] (mock)
+      {\textbf{MockClient}\\本地规则引擎 + 演示机器人};
+    \node[tra, below=4mm of logic, anchor=north west, xshift=0.2cm] (net)
+      {\textbf{NetworkClient}\\REST + WebSocket};
+    \node[srv, below=2.05cm of logic] (server)
+      {\textbf{服务层}：HTTP/WS 网关 $\rightarrow$ 房间管理 $\rightarrow$ 权威规则引擎 $\rightarrow$ 视图投影（脱敏） $\rightarrow$ 机器人调度};
+    \node[dat, below=3mm of server] (data) {\textbf{存储层}：进程内房间表、静态资源目录};
+
+    \draw[dbl] (ui) -- (logic);
+    \draw[dbl] (logic.south -| mock.north) -- (mock.north);
+    \draw[dbl] (logic.south -| net.north) -- (net.north);
+    \draw[dbl] (mock.south) -- (mock.south |- server.north);
+    \draw[dbl] (net.south) -- (net.south |- server.north);
+    \draw[dbl] (server) -- (data);
+  \end{tikzpicture}
+  \caption{唬牌系统的分层架构}
+  \label{fig:arch}
+\end{figure}
+
+表现层只负责把视图映射为 DOM，按钮的禁用状态与提示文本均来自视图中的 actions 字段。客户端逻辑层维护会话、路由与轻量缓存，并把用户操作封装为带 actionId 与 baseSeq 的信封。传输层有两个实现：MockClient 在浏览器内运行参考引擎与演示机器人，NetworkClient 通过 REST 建房/加入、通过 WebSocket 收发动作与视图；两者对上层暴露相同的 send/onState/onError 接口，界面代码不需要知道当前模式。服务层由网关、房间管理、规则引擎、视图投影与机器人调度组成：网关负责 HTTP 路由、WebSocket 握手与鉴权，房间管理维护房间号、座位与连接映射，规则引擎执行动作并产生事件，视图投影按玩家裁剪信息。存储层在单进程内用哈希表保存房间与对局，静态资源由同一 HTTP 服务托管；若需横向扩展，可把房间表替换为外部存储，协议与引擎不变。
+
+\section{双客户端抽象}
+
+为避免两种模式各写一套界面逻辑，前端定义了统一的客户端接口：上层只调用 send 发送动作，通过 onState 接收视图，通过 onError 接收错误，具体实现由工厂在进入对局时决定，如代码~\ref{lst:client} 所示。
+
+\begin{lstlisting}[language=Java,caption={GameClient 统一接口（简化）},label={lst:client}]
+class GameClient {
+  send(type, payload = {}) {}   // play / challenge / pass / ready ...
+  onState(handler) {}           // handler(view)
+  onError(handler) {}           // handler(error)
+  close() {}
+}
+\end{lstlisting}
+
+MockClient 直接调用参考引擎的 applyAction，把新状态投影为视图后异步回调；它还用 620～1250 ms 的随机延迟调度机器人，使本地对局具有接近真人的节奏。NetworkClient 把动作序列化为信封（v、type、actionId、baseSeq、payload），经 WebSocket 发送，并在收到 state 消息后用服务端视图替换本地视图。两者都不允许上层直接读写引擎内部状态，这保证了“界面只依赖视图”的纪律；信封的具体语义在第五章展开。
+
+\section{对局状态机}
+
+一局游戏在“等待—对局—结算”之间迁移，对局内部又分为普通阶段与最终确认阶段，如图~\ref{fig:phase} 所示。等待阶段只处理准备、开始、添加/移除 AI 等房间动作；开始后进入普通阶段，由先手领出。所有在局玩家至少暂过一次后进入最终确认；此时任意出牌或揭牌都会清零过牌计数并回到普通阶段，所有在局玩家过牌两次则进入轮末结算。轮末结算根据锁名数量判断是否结束：2 人局锁一名即结束，3 人局锁两名即结束；未结束时由收牌者或最后出牌者的下一位领出下一轮。
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+    font=\fontsize{9.5pt}{11.5pt}\selectfont,
+    st/.style={draw=black!60, rounded corners=3pt, fill=lightgreen!70,
+      minimum width=2.7cm, minimum height=0.95cm, align=center},
+    end/.style={st, fill=gold!18},
+    ar/.style={-{Latex[length=2mm]}, draw=black!65, line width=0.5pt},
+    node distance=1.3cm and 1.1cm
+  ]
+    \node[st] (wait) {等待开局\\\footnotesize waiting};
+    \node[st, right=of wait] (normal) {对局中·普通\\\footnotesize playing/normal};
+    \node[st, right=of normal] (final) {最终确认\\\footnotesize finalConfirm};
+    \node[st, below=1.2cm of final] (round) {轮末结算\\\footnotesize roundEnd};
+    \node[end, left=of round] (finish) {游戏结束\\\footnotesize finished};
+
+    \draw[ar] (wait) -- node[above,font=\fontsize{8.5pt}{10pt}\selectfont]{start} (normal);
+    \draw[ar] (normal) -- node[above,font=\fontsize{8.5pt}{10pt}\selectfont]{全部暂过} (final);
+    \draw[ar] (final) to[bend left=28] node[above,font=\fontsize{8.5pt}{10pt}\selectfont]{出牌/揭牌} (normal);
+    \draw[ar] (final) -- node[right,font=\fontsize{8.5pt}{10pt}\selectfont]{全部过牌两次} (round);
+    \draw[ar] (round) -- node[above,font=\fontsize{8.5pt}{10pt}\selectfont]{达到结束条件} (finish);
+    \draw[ar] (round.west) to[bend right=25] node[below,font=\fontsize{8.5pt}{10pt}\selectfont]{下一轮} (normal.south);
+    \draw[ar] (finish.north) to[bend left=20] node[left,font=\fontsize{8.5pt}{10pt}\selectfont]{再来一局} (wait.south);
+  \end{tikzpicture}
+  \caption{对局阶段状态机}
+  \label{fig:phase}
+\end{figure}
+
+状态机的关键不变量有三条：任意时刻只有一个玩家处于 turn 状态且必须是 active；claimRank 一旦确定，在本轮内不再改变，新一轮开始时重置为空；passCounts 只增不减，直到出牌或揭牌触发全局清零。把这三条写成断言并在引擎中维护，可以显著降低边界分支的出错概率。
+
+\section{服务端权威与技术选型}
+
+联机模式中，服务端保存完整对局状态，包括每个玩家的手牌、牌堆具体牌面与随机种子；客户端只收到按视角投影后的视图。投影遵循最小暴露原则：players 数组只含角色、座位、剩余张数、过牌计数与状态，不含 hand；round.lastPlay 只含宣称牌面、张数与出牌者；round.pile 只暴露数量；只有 reveal 事件会携带被公开的那一组牌。自己的手牌通过 you.hand 单独下发，牌 id 采用“花色-点数”编码，例如 S-A 表示黑桃 A，J-SJ 与 J-BJ 分别表示小王与大王。这种“同一状态、多份投影”的做法，使客户端即使被篡改也无法获得他人手牌；代价是服务端需要为每个连接维护视角并逐个投影，对 2～3 人的房间可以忽略。
+
+浏览器端选择原生 HTML、CSS 与 ES Modules：HTML 负责语义结构，CSS 负责设计系统、布局与卡牌绘制，ES Modules 负责模块拆分。直接收益是零构建，没有 node\_modules 与打包产物，修改后刷新即可生效；同时模块边界必须显式设计，避免了过度抽象。服务端选择 C++\upcite{iso14882}，原因是课程项目需要训练系统级编程能力：房间表、连接管理、JSON 解析、WebSocket 帧处理与规则引擎都需要明确的内存与并发模型。协议采用 JSON 便于两端调试，传输采用 REST＋WebSocket 分别覆盖房间管理与实时对局。服务端已按该契约实现：C++17、不依赖第三方库、HTTP 与 WebSocket 共用一个端口，并在同一进程中维护房间表与权威状态；第 5 章给出协议与实现细节。
+
+\section{本章小结}
+
+本章给出了分层架构、双客户端抽象、动作信封与对局状态机，并明确了服务端权威与视图脱敏原则。架构的核心是把规则收敛到纯函数引擎、把传输收敛到统一信封、把展示收敛到脱敏视图。下一章讨论前端如何在这一架构下实现零构建的界面与交互。

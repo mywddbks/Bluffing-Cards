@@ -1,0 +1,84 @@
+\chapter{前端设计与实现}
+\label{chap:4}
+
+\section{零构建的工程组织}
+
+前端位于 static/ 目录，只有一个入口 index.html，样式集中在 css/ 下，脚本以 ES Modules 组织在 js/ 下。根目录的 package.json 只承载脚本与测试入口，没有依赖声明，也没有打包配置与转译步骤；浏览器直接加载模块，HTTP 服务器只需正确返回 .js 的 MIME 类型。样式按 tokens、base、layout、components、cards、table、screens、responsive 八个文件拆分，脚本按 game、net、ui 三层组织，规模约 3000 行 JavaScript 与 3000 行 CSS。模块依赖保持单向：ui 依赖 game 与 net 暴露的接口，game 与 net 不依赖 ui；main.js 负责组装，根据模式创建 MockClient 或 NetworkClient，并把视图交给对应的屏幕渲染函数。
+
+\section{设计系统与视觉语言}
+
+界面的视觉目标是把“牌桌”而不是“网页表单”呈现给玩家。设计令牌集中在 tokens.css：以深绿作为牌桌主色，米白作为卡牌底色，金色作为强调色，辅以低饱和的灰绿表示禁用与次要信息。深绿背景降低了长时间对局的视觉疲劳，米白卡牌与红色花色形成足够的对比，金色只用于当前行动、锁定名次与主要按钮，避免强调色泛滥。字体优先使用系统字体，所有尺寸以 rem 与 CSS 变量表达，根字号在移动端略微下调；调整主题只需要改 tokens.css。
+
+\section{卡牌的 CSS 自绘}
+
+每张牌由 createCard 生成一个 .playing-card 节点，内部包含左上角与右下角的 .card-corner、中央的 .card-center 或 .joker-center。角标中点数在上、花色在下，右下角通过旋转 180 度复用同一结构。普通牌的花色使用 Unicode 符号 ♠、♥、♦、♣，红色花色额外添加 is-red 类；王没有花色，角标显示“小/大”与“王”，中央显示“小王/大王”与 WILD 字样。牌背不使用图片，而是用重复渐变与边框绘制细密纹理，从而在任何尺寸下都保持清晰。选中状态通过 translateY 抬升、金色描边与外发光表示，同时更新 aria-pressed；不可用的牌降低透明度并禁用指针事件。揭牌弹层中的牌复用同一组件，但以只读方式渲染。
+
+\section{牌桌布局与手牌压缩}
+
+牌桌采用三段式布局：上方是对手座位区，中间是牌堆与轮次信息，下方是自己的手牌与操作栏。对手座位显示头像、昵称、剩余张数、过牌计数（两个圆点）以及“AI”“待确认”“第 N 名”“已确认”等徽标；轮到某人时，座位卡出现金色描边与“行动中”提示。中央区域显示本轮宣称牌面、牌堆累计张数与当前轮到谁；揭牌后，弹层展示被公开的那一组牌与判定结果。2 人局只有一名对手，座位居中；3 人局两名对手并排。图~\ref{fig:table2p} 展示了 2 人局的 27 张手牌。
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.72\linewidth]{02-table-2p.png}
+  \caption{2 人局牌桌：27 张手牌压缩排列}
+  \label{fig:table2p}
+\end{figure}
+
+手牌压缩由 layoutHand 完成。设手牌张数为 $n$，单张牌宽为 $w$，可用宽度为 $A$，则相邻牌的水平步长为
+\begin{equation}
+  \mathrm{step}=\max\left(\min\left(w,\frac{A-w}{n-1}\right),\;\max(16,\;0.34w)\right).
+  \label{eq:handstep}
+\end{equation}
+当 $n$ 较小、空间充足时，step 等于牌宽，手牌自然排开；当 $n$ 增大时，step 逐渐减小，牌与牌重叠，但保留至少 0.34 倍牌宽的可点击区域。计算出的 step 写入 CSS 变量 --hand-step，由 .hand-card 的 margin-left 与 z-index 使用。以 1440 px 视口、27 张手牌为例，可用宽度约 1190 px，step 约为 43 px，整排手牌宽约 1146 px，恰好落在牌桌内。窗口尺寸变化时，requestAnimationFrame 触发重新计算，避免布局抖动。
+
+\section{响应式布局}
+
+响应式适配以三个断点为骨架：1024 px 以下收窄座位卡与操作栏，600 px 以下切换为单列布局，380 px 以下进一步压缩字号与间距。移动端最重要的变化是手牌区：桌面上手牌可以重叠排列，手机上则允许横向滚动，并在手牌上方提示“左右滑动查看”，避免 27 张牌被压得无法辨认。操作栏固定在视口底部，使用 safe-area-inset 适配刘海屏；揭牌与确认弹层改为全宽卡片，关闭按钮始终可见。图~\ref{fig:responsive} 对比了 3 人局桌面与 390×844 移动视口：对手座位在移动端压缩为单行，牌堆信息上移，手牌区只露出一部分牌面，底部保留三个主按钮。
+
+\begin{figure}[htbp]
+  \centering
+  \begin{minipage}[t]{0.52\linewidth}
+    \centering
+    \includegraphics[width=\linewidth]{06-table-3p.png}
+  \end{minipage}\hfill
+  \begin{minipage}[t]{0.22\linewidth}
+    \centering
+    \includegraphics[width=\linewidth]{13-mobile-table.png}
+  \end{minipage}
+  \caption{3 人局牌桌（左）与移动端布局（右）}
+  \label{fig:responsive}
+\end{figure}
+
+\section{交互流程与反馈}
+
+一次出牌的交互可以分解为四步：选牌、定牌面、确认、提交。玩家点击手牌后，卡片抬升并显示已选张数；若是本轮先手，还需在 A～K 中选择宣称牌面，选择后牌面锁定；点击“出牌”后，若本次出牌会清空手牌或张数较多，弹出确认对话框，说明“宣称张数必须等于实际张数”；确认后动作发送给客户端，界面进入等待状态，直到收到新视图。按钮的禁用不是简单的灰色，而是通过 title 与辅助文本说明原因，例如“本轮你先手，必须出牌”“没有可揭牌的最后出牌”“还没轮到你”。
+
+揭牌交互强调信息的单向性。点击“揭牌”后，弹层只展示本轮最后一组牌、宣称牌面与判定结果，并明确提示“只公开被揭牌的最后组，本轮牌堆中的其他牌不会展示”。判定属实时提示质疑者收牌，判定不实时显示出牌者收牌，随后展示收牌张数与下一轮领出者。结算页按名次排列玩家，第一名居中放大，显示“率先锁定第 1 名”等文案，并提供“再来一局”“返回首页”“查看记录”三个出口。图~\ref{fig:revealresult} 从左到右依次是首页、揭牌弹层与结算页；首页提供快速人机 2 人、快速人机 3 人、创建联机房间、加入房间四个入口。
+
+\begin{figure}[htbp]
+  \centering
+  \begin{minipage}[t]{0.32\linewidth}
+    \centering
+    \includegraphics[width=\linewidth]{01-home.png}
+  \end{minipage}\hfill
+  \begin{minipage}[t]{0.32\linewidth}
+    \centering
+    \includegraphics[width=\linewidth]{08-reveal.png}
+  \end{minipage}\hfill
+  \begin{minipage}[t]{0.32\linewidth}
+    \centering
+    \includegraphics[width=\linewidth]{07-result.png}
+  \end{minipage}
+  \caption{首页（左）、揭牌弹层（中）与结算页（右）}
+  \label{fig:revealresult}
+\end{figure}
+
+\section{本地引擎与可访问性}
+
+本地人机模式由 MockClient 驱动。它持有一份参考规则引擎创建的对局状态，收到上层动作后调用 applyAction，得到新状态与事件，再通过 getView 投影为当前玩家的视图。机器人回合由 setTimeout 调度，延迟在 620～1250 ms 之间随机，既避免瞬间连续操作，也让玩家有时间看清上一手牌。机器人只接收属于自己的脱敏视图，调用 chooseBotAction 返回动作，再由 MockClient 走与人类玩家相同的 applyAction 路径。这一设计与联机模式的服务端机器人保持同构：AI 不接触引擎内部状态，也不享受规则外的特权。参考引擎与前端共享同一套卡牌与规则常量，因此本地模式可以视为联机模式规则语义的“可执行规格说明”。
+
+界面在可用性上参考 WCAG 2.1 的基本要求\upcite{wcag21}：所有可点击卡牌使用 button 元素，带 aria-pressed 与完整的 aria-label；手牌容器使用 listbox 语义，选牌区支持 Tab 聚焦与 Enter/Space 触发；弹层打开时焦点被限制在弹层内，关闭后回到触发按钮；toast 使用 aria-live=polite。色彩不是唯一的信息载体：当前行动者除金色描边外还有“行动中”文字，待确认状态除灰色外还有“待确认”徽标，揭牌结果同时用文字说明。
+
+\section{本章小结}
+
+本章介绍了前端的零构建组织、设计系统、卡牌自绘、手牌压缩、响应式布局与交互细节。前端的关键取舍是把复杂度放在“视图到 DOM”的映射上，而不是引入框架；把规则与协议收敛到 game 与 net 模块，使界面可以同时服务本地与联机两种模式。下一章转向服务端协议与权威规则引擎的设计。
